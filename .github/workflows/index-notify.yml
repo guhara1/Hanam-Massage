@@ -1,0 +1,52 @@
+name: 색인 통보 (IndexNow + Google)
+
+# 사이트 콘텐츠가 바뀌어 main 에 push 되면 자동으로 검색엔진에 즉시 색인 통보.
+# 수동 실행(workflow_dispatch)도 가능.
+#
+# 사전 조건:
+#   - content/site.py 의 BASE_URL 을 실도메인으로 변경(예시 도메인이면 IndexNow 거부됨)
+#   - 사이트가 실제 배포되어 https://도메인/{KEY}.txt 가 열려야 함
+#   - (선택) 구글: 저장소 시크릿 GOOGLE_INDEXING_SA 에 서비스 계정 JSON 전체를 저장하면
+#     Google Indexing API 통보까지 함께 수행. 없으면 IndexNow 만 수행.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "content/**"
+      - "build.py"
+  workflow_dispatch:
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: 사이트 빌드(sitemap·rss·robots·키파일 생성)
+        run: python3 build.py
+
+      # 배포 반영을 잠시 대기(Pages 등 배포 지연 대비)
+      - name: 배포 대기
+        run: sleep 45
+
+      - name: IndexNow 통보 (Bing·Naver·Yandex)
+        run: python3 indexnow.py
+
+      - name: Google Indexing API 통보 (시크릿 있을 때만)
+        env:
+          GOOGLE_INDEXING_SA: ${{ secrets.GOOGLE_INDEXING_SA }}
+        run: |
+          if [ -n "$GOOGLE_INDEXING_SA" ]; then
+            echo "$GOOGLE_INDEXING_SA" > /tmp/sa.json
+            export GOOGLE_APPLICATION_CREDENTIALS=/tmp/sa.json
+            pip install --quiet google-auth
+            python3 google_index.py
+            rm -f /tmp/sa.json
+          else
+            echo "GOOGLE_INDEXING_SA 시크릿이 없어 Google 통보는 건너뜁니다."
+          fi

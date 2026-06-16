@@ -7,6 +7,13 @@ BRAND_MARK = "GO"
 PHONE = "0508-202-4719"
 PHONE_DISPLAY = "0508-202-4719"
 
+# 사이트 설명(RSS·메타 공용)
+SITE_DESC = "경기도 하남시 전지역 방문 출장마사지·홈타이 예약 안내"
+
+# IndexNow 키 — 빌드 시 루트에 {INDEXNOW_KEY}.txt 키 파일을 생성한다.
+# Bing·Naver·Yandex 등 IndexNow 참여 검색엔진에 즉시 색인 통보용.
+INDEXNOW_KEY = "08d70de1d7b791d856171052806ff657"
+
 # 대표 행정동 9곳 (slug, 한글명) — 내부링크·메뉴 공용
 # 번호 행정동(신장1·2동, 덕풍1·2·3동, 미사1·2·3동)은 대표 동으로 통합한다.
 AREAS = [

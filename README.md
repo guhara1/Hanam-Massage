@@ -54,9 +54,58 @@ python3 build.py
   메인에는 `Organization`·`FAQPage`가 추가됩니다.
 - 오프라인 매장 주소가 없으므로 `LocalBusiness` 스키마는 사용하지 않습니다.
 
+빌드 시 함께 생성되는 색인 관련 파일:
+
+- `sitemap.xml` — `lastmod`·`changefreq`·`priority` 포함(색인 페이지만)
+- `rss.xml` — 신규/갱신 페이지 발견용 RSS 2.0 피드(모든 페이지 head 에 자동 링크)
+- `robots.txt` — 네이버(Yeti)·구글·빙·다음 명시 허용 + 사이트맵 위치
+- `{INDEXNOW_KEY}.txt` — IndexNow 키 파일(루트에 노출)
+
+## 빠른 색인(인덱싱) 설정
+
+검색엔진별 즉시 색인 통보 방법입니다. **사이트맵 ping 은 구글(2023)·빙이 폐지**했으므로
+아래 IndexNow / Indexing API 방식을 사용합니다.
+
+### 1) IndexNow — 빙·네이버·얀덱스 (무료, 인증 불필요)
+
+네이버·빙은 IndexNow 참여사라 한 번의 제출로 함께 통보됩니다.
+
+```bash
+python3 indexnow.py                 # sitemap.xml 전체 통보
+python3 indexnow.py <URL> [URL ...] # 글 1건 올렸을 때 해당 URL만 통보
+```
+
+- 키 파일 `https://<도메인>/{INDEXNOW_KEY}.txt` 가 실제로 열려야 통보가 수락됩니다.
+- `content/site.py` 의 `BASE_URL` 이 예시 도메인이면 거부되므로 실도메인으로 먼저 변경하세요.
+- 키는 `content/site.py` 의 `INDEXNOW_KEY` 에 보관(빌드 시 키 파일 자동 생성).
+
+### 2) Google Indexing API — 구글 (서비스 계정 필요)
+
+구글은 IndexNow 미참여이므로 별도로 통보합니다.
+
+```bash
+# 최초 1회: Cloud 콘솔에서 Indexing API 활성화 → 서비스 계정 JSON 발급
+#           → Search Console 속성에 서비스 계정 이메일을 '소유자'로 추가
+pip install google-auth
+export GOOGLE_APPLICATION_CREDENTIALS=/path/key.json
+python3 google_index.py                 # sitemap 전체
+python3 google_index.py <URL>           # 특정 URL
+python3 google_index.py --remove <URL>  # 삭제 통보
+```
+
+추가로 Google Search Console·네이버 서치어드바이저에 `sitemap.xml` 을 한 번 등록해 두면
+좋습니다. (네이버 사이트 인증 메타태그는 메인페이지 head 에 이미 삽입돼 있습니다.)
+
+### 3) 자동화(GitHub Actions)
+
+`.github/workflows/index-notify.yml` 가 `main` 에 콘텐츠 push 시 빌드 후
+IndexNow 통보를 자동 수행합니다. 저장소 시크릿 `GOOGLE_INDEXING_SA`(서비스 계정 JSON 전체)를
+등록하면 Google Indexing API 통보도 함께 수행합니다.
+
 ## 배포 전 설정
 
 - `content/site.py`의 `BASE_URL`을 실제 도메인으로 변경한 뒤 `python3 build.py` 재실행.
+- 위 변경 후 `sitemap.xml`·`rss.xml`·IndexNow 키파일 URL 이 실도메인으로 갱신됩니다.
 
 ## 디렉터리
 
