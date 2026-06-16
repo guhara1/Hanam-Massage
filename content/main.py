@@ -16,7 +16,8 @@ _DISTRICT_CARDS = "".join(
     for slug, name in DISTRICTS
 )
 
-_JSONLD = f"""<link rel="preload" as="image" href="/assets/hero.webp" type="image/webp" fetchpriority="high">
+_JSONLD = f"""<meta name="naver-site-verification" content="66f688bc75dc2fc098a713314d33b6baee4946d8">
+<link rel="preload" as="image" href="/assets/hero.webp" type="image/webp" fetchpriority="high">
 <script type="application/ld+json">
 {{
   "@context": "https://schema.org",
