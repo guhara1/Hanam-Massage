@@ -1,0 +1,7 @@
+# Cloudflare Pages 응답 헤더 — 피드/사이트맵 콘텐츠 타입 명시
+/rss.xml
+  Content-Type: application/rss+xml; charset=utf-8
+/sitemap.xml
+  Content-Type: application/xml; charset=utf-8
+/robots.txt
+  Content-Type: text/plain; charset=utf-8
