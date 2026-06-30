@@ -1,6 +1,6 @@
 # 사이트 공통 설정
 # 배포 도메인. 커스텀 도메인 연결 시 이 값만 바꾸고 python3 build.py 재실행하세요.
-BASE_URL = "https://hanam-massage.pages.dev"
+BASE_URL = "https://hanam-massage.netlify.app"
 
 BRAND = "간다GO"
 BRAND_MARK = "GO"

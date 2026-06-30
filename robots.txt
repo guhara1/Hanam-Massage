@@ -13,4 +13,4 @@ Allow: /
 User-agent: Daum
 Allow: /
 
-Sitemap: https://hanam-massage.pages.dev/sitemap.xml
+Sitemap: https://hanam-massage.netlify.app/sitemap.xml
