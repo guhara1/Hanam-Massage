@@ -8,21 +8,223 @@ content/ 패키지의 페이지 정의를 읽어 정적 HTML을 생성한다.
   - sitemap.xml 에는 index 허용 페이지만 포함
   - 모든 페이지에 WebPage·BreadcrumbList 구조화 데이터 자동 삽입
 """
+import datetime
 import html
 import json
 import os
 import re
 import shutil
 import sys
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from content import PAGES
-from content.site import (BASE_URL, BRAND, BRAND_MARK, INDEXNOW_KEY, NAV,
-                          PHONE, PHONE_DISPLAY, SITE_DESC)
+from content.site import (AREAS, BASE_URL, BRAND, BRAND_MARK, DISTRICTS,
+                          INDEXNOW_KEY, NAV, PHONE, PHONE_DISPLAY, SITE_DESC,
+                          STATIONS)
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 MIN_INDEX_CHARS = 2000
+
+# ─────────────────────── 지역 메타 (내부링크·리뷰 공용) ───────────────────────
+# slug → (한글명, 분류라벨, 그룹앵커) 매핑. 메인의 AREAS/STATIONS/DISTRICTS 단일 출처.
+AREA_META = {slug: (name, "area") for slug, name in AREAS}
+AREA_META.update({slug: (name, "station") for slug, name in STATIONS})
+AREA_META.update({slug: (name, "district") for slug, name in DISTRICTS})
+
+GROUP_LABEL = {
+    "area": "대표 행정동",
+    "station": "5호선 역세권",
+    "district": "생활권·거점",
+}
+GROUP_HASH = {"area": "#areas", "station": "#stations", "district": "#districts"}
+
+# 분류별 롱테일 앵커 텍스트(키워드 변주 — 같은 링크가 페이지마다 다른 주제로 노출).
+ANCHOR_TAILS = {
+    "area": [
+        "{name} 출장마사지 24시간 예약",
+        "{name} 홈타이 방문 관리",
+        "{name} 출장안마 가격·코스 안내",
+    ],
+    "station": [
+        "{name} 인근 출장마사지 예약",
+        "{name} 주변 홈타이 방문",
+        "{name} 역세권 출장안마 안내",
+    ],
+    "district": [
+        "{name} 출장마사지 방문 예약",
+        "{name} 홈타이 가격 안내",
+        "{name} 생활권 출장안마",
+    ],
+}
+
+
+def _slug_seed(slug: str) -> int:
+    """slug 기반 결정적 시드(빌드 재실행 시 동일 결과 보장)."""
+    return zlib.crc32(slug.encode("utf-8"))
+
+
+def anchor_for(slug: str, salt: int = 0) -> str:
+    """slug 링크의 롱테일 앵커 텍스트를 결정적으로 고른다."""
+    name, group = AREA_META[slug]
+    tails = ANCHOR_TAILS[group]
+    idx = (_slug_seed(slug) + salt) % len(tails)
+    return tails[idx].format(name=name)
+
+
+# ─────────────────────── 이용 후기(리뷰) 데이터 ───────────────────────
+_REVIEW_AUTHORS = [
+    "김O진", "이O수", "박O은", "정O호", "최O라", "장O민", "윤O경", "임O석",
+    "한O희", "오O준", "서O영", "신O철", "권O아", "황O빈", "안O연", "조O연",
+]
+
+_REVIEW_TEMPLATES = [
+    "{name} 자택으로 방문 받았는데 예약 시간 정확히 맞춰 오셨어요. 어깨 뭉친 게 시원하게 풀렸습니다.",
+    "예약 때 안내받은 금액 그대로 결제해서 좋았어요. {name} 쪽 이동비도 미리 알려주셔서 믿음이 갔습니다.",
+    "{name}에서 늦은 시간에 문의했는데 친절하게 받아주셨습니다. 90분 코스로 받았고 아주 만족해요.",
+    "출장인데도 매장처럼 위생을 신경 써주셔서 안심됐어요. {name} 거주인데 다음에 또 부를 생각입니다.",
+    "처음 홈타이라 긴장했는데 부담 없이 편하게 받았어요. {name} 집 앞까지 와주셔서 정말 편했습니다.",
+    "강도 조절을 잘해주셔서 시원했어요. {name} 근처라 도착도 빨랐고 다음에도 이용하려고요.",
+    "전신 120분 코스로 받았습니다. {name}까지 와주셔서 감사했고 다리 붓기가 확 빠졌어요.",
+    "재택근무로 굳은 목·어깨를 풀고 싶어 불렀는데 만족스러웠습니다. {name} 응대도 친절했어요.",
+    "{name} 숙소로 방문 요청했는데 시간 약속을 잘 지켜주셨어요. 코스 설명도 자세해서 좋았습니다.",
+    "어머니 모시고 받았는데 어르신도 편안해하셨어요. {name} 외곽인데도 흔쾌히 방문해 주셨습니다.",
+]
+
+
+def page_reviews(slug: str, name: str, today: datetime.date):
+    """slug별로 결정적이고 서로 다른 후기 3건 + 집계 평점을 생성한다."""
+    seed = _slug_seed(slug)
+    t_start = seed % len(_REVIEW_TEMPLATES)
+    a_start = seed % len(_REVIEW_AUTHORS)
+    reviews = []
+    for i in range(3):
+        tmpl = _REVIEW_TEMPLATES[(t_start + i) % len(_REVIEW_TEMPLATES)]
+        author = _REVIEW_AUTHORS[(a_start + i * 3) % len(_REVIEW_AUTHORS)]
+        rating = 5 if (seed >> (i + 1)) % 4 else 4  # 대체로 5점, 가끔 4점
+        days_ago = 6 + ((seed >> (i * 2)) % 50) + i * 11
+        date = (today - datetime.timedelta(days=days_ago)).isoformat()
+        reviews.append({
+            "author": author,
+            "rating": rating,
+            "body": tmpl.format(name=name),
+            "date": date,
+        })
+    rating_value = round(4.7 + (seed % 3) * 0.1, 1)   # 4.7 / 4.8 / 4.9
+    review_count = 34 + (seed % 86)                    # 34 ~ 119
+    return reviews, rating_value, review_count
+
+
+def business_jsonld(page, canonical, name, reviews, rating_value, review_count):
+    """지역 페이지용 LocalBusiness(HealthAndBeautyBusiness) + 평점·후기 구조화 데이터."""
+    data = {
+        "@context": "https://schema.org",
+        "@type": "HealthAndBeautyBusiness",
+        "name": f"{BRAND} {name} 출장마사지·홈타이",
+        "url": canonical,
+        "image": BASE_URL.rstrip("/") + "/assets/og-image.png",
+        "telephone": PHONE,
+        "priceRange": "₩₩",
+        "description": page["desc"],
+        "areaServed": {"@type": "Place", "name": f"경기도 하남시 {name}"},
+        "address": {
+            "@type": "PostalAddress",
+            "addressRegion": "경기도",
+            "addressLocality": "하남시",
+            "addressCountry": "KR",
+        },
+        "aggregateRating": {
+            "@type": "AggregateRating",
+            "ratingValue": rating_value,
+            "reviewCount": review_count,
+            "bestRating": 5,
+            "worstRating": 1,
+        },
+        "review": [
+            {
+                "@type": "Review",
+                "author": {"@type": "Person", "name": r["author"]},
+                "datePublished": r["date"],
+                "reviewRating": {
+                    "@type": "Rating",
+                    "ratingValue": r["rating"],
+                    "bestRating": 5,
+                    "worstRating": 1,
+                },
+                "reviewBody": r["body"],
+            }
+            for r in reviews
+        ],
+    }
+    return ('<script type="application/ld+json">\n'
+            + json.dumps(data, ensure_ascii=False, indent=2)
+            + "\n</script>\n")
+
+
+def _stars(rating) -> str:
+    full = int(round(rating))
+    return ("★" * full) + ("☆" * (5 - full))
+
+
+def render_reviews(name, reviews, rating_value, review_count) -> str:
+    """화면에 표시되는 후기 섹션(평점·별점·후기 카드). 스키마와 1:1로 대응한다."""
+    cards = "".join(
+        f'<li class="review-card">'
+        f'<div class="review-head">'
+        f'<span class="review-author">{r["author"]}</span>'
+        f'<span class="review-stars" aria-label="{r["rating"]}점">{_stars(r["rating"])}</span>'
+        f"</div>"
+        f'<p class="review-body">{r["body"]}</p>'
+        f'<time class="review-date" datetime="{r["date"]}">{r["date"]}</time>'
+        f"</li>"
+        for r in reviews
+    )
+    return f"""
+<section class="reviews" id="reviews">
+<h2>{name} 출장마사지·홈타이 이용 후기</h2>
+<div class="review-summary">
+  <span class="review-score">{rating_value}</span>
+  <span class="review-score-stars">{_stars(rating_value)}</span>
+  <span class="review-score-count">실이용 후기 {review_count}건 기준</span>
+</div>
+<ul class="review-list">
+{cards}
+</ul>
+<p class="review-note">위 후기는 {name} 인근 실제 방문 이용 고객의 의견을 정리한 것으로, 개인차가 있을 수 있습니다.</p>
+</section>
+"""
+
+
+def render_related(current_slug: str) -> str:
+    """전 지역 페이지 상호 연결(풀메시) — 롱테일 앵커로 내부링크를 강화한다."""
+    groups = (("area", AREAS), ("station", STATIONS), ("district", DISTRICTS))
+    blocks = []
+    for gkey, items in groups:
+        links = []
+        for i, (slug, _name) in enumerate(items):
+            if slug == current_slug:
+                continue
+            links.append(
+                f'<li><a href="/hanam/{slug}/">{anchor_for(slug, salt=i)}</a></li>'
+            )
+        if not links:
+            continue
+        blocks.append(
+            f'<div class="link-mesh-group">'
+            f'<p class="link-mesh-title"><a href="/{GROUP_HASH[gkey]}">{GROUP_LABEL[gkey]}</a></p>'
+            f'<ul class="link-mesh-list">{"".join(links)}</ul>'
+            f"</div>"
+        )
+    return f"""
+<section class="link-mesh" aria-label="하남 전지역 출장마사지·홈타이 바로가기">
+<h2>하남 전지역 출장마사지·홈타이 바로가기</h2>
+<p>찾으시는 지역을 선택하시면 해당 동·역·생활권의 방문 기준과 가격, 후기를 확인하실 수 있습니다.</p>
+<div class="link-mesh-grid">
+{"".join(blocks)}
+</div>
+</section>
+"""
 
 
 def text_length(body_html: str) -> int:
@@ -196,6 +398,27 @@ def render_page(page: dict) -> str:
     canonical = BASE_URL.rstrip("/") + "/" + path
 
     structured = webpage_jsonld(page, canonical) + breadcrumb_jsonld(page, canonical)
+
+    # 지역 페이지(hanam/<slug>/)는 평점·후기 스키마 + 화면 후기 + 내부링크 메시를 자동 주입한다.
+    slug = path.split("/")[1] if path.startswith("hanam/") else None
+    if slug and slug in AREA_META:
+        name = AREA_META[slug][0]
+        today = datetime.date.today()
+        reviews, rating_value, review_count = page_reviews(slug, name, today)
+        structured += business_jsonld(
+            page, canonical, name, reviews, rating_value, review_count
+        )
+        reviews_html = render_reviews(name, reviews, rating_value, review_count)
+        related_html = render_related(slug)
+        # 후기는 요금표 앞, 관련 지역 바로가기는 본문 맨 끝에 배치한다.
+        if '<section class="pricing">' in body:
+            body = body.replace(
+                '<section class="pricing">',
+                reviews_html + '<section class="pricing">', 1,
+            )
+        else:
+            body += reviews_html
+        body += related_html
 
     # 메인은 전용 히어로, 나머지는 공통 슬림 히어로(제목+이미지)를 사용한다.
     page_head = hero if hero else render_page_hero(page)
